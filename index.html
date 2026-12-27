@@ -26,6 +26,38 @@ input{font:inherit;padding:10px;border-radius:10px;border:0;width:100%;margin:6p
 .code{font-size:2rem;letter-spacing:6px;color:var(--gold);direction:ltr}
 #bar{position:sticky;bottom:0;background:var(--deep);padding:10px 0;display:flex;gap:8px;flex-wrap:wrap}
 #bar button{flex:1}
+main{max-width:900px}
+.table{position:relative;background:radial-gradient(ellipse at 50% 35%,#1d7a45,#0f4f2c 70%,#0a3a20);border:10px solid #5a2c12;outline:2px solid var(--gold);outline-offset:-14px;border-radius:44px 44px 45% 45%/44px 44px 130px 130px;box-shadow:0 8px 24px #0008,inset 0 0 30px #0009;padding:16px 10px 60px;margin-bottom:12px;overflow:hidden}
+.rail{display:flex;justify-content:center;align-items:center;gap:14px;direction:ltr}
+.chips{display:flex;gap:3px;background:#3a1d0c;border:2px solid var(--gold);border-radius:8px;padding:4px 8px}
+.chips i{width:14px;height:22px;border-radius:3px;background:repeating-linear-gradient(#c5283d 0 3px,#fff 3px 4px)}
+.chips i:nth-child(2){filter:hue-rotate(220deg)}.chips i:nth-child(3){filter:hue-rotate(120deg)}.chips i:nth-child(4){filter:grayscale(1) brightness(.6)}.chips i:nth-child(5){filter:hue-rotate(280deg)}
+.shoe{width:30px;height:40px;border-radius:5px;background:#3b6b4e;border:3px solid var(--gold);transform:rotate(-30deg)}
+.shoe.r{transform:rotate(30deg);background:#222}
+.dealer{text-align:center;margin:10px auto;min-height:60px}
+.dealer .cards{justify-content:center}
+.msg{color:var(--gold)}
+.seats{display:grid;grid-template-columns:1fr 1fr;gap:16px 6px;align-items:start}
+.seat{text-align:center;border-radius:16px;padding:4px;min-width:0;border:2px solid transparent}
+.seat:last-child:nth-child(odd){grid-column:1/-1}
+.seat.mine .name{color:var(--gold)}
+.turn{border:2px solid var(--gold);border-radius:16px;box-shadow:0 0 16px #e8bd5b88}
+.name{font-family:Georgia,serif;font-size:1.1rem;font-weight:700}
+.money,.res{font-size:.9rem;color:var(--mute)}
+.res{font-size:1.05rem;color:var(--ink);font-weight:700}
+.hand.act .res{color:var(--gold)}
+.hand .cards{justify-content:center;flex-wrap:nowrap;min-height:58px;margin:2px 0;padding-left:16px}
+.hand .card{margin-left:-16px;gap:0;width:40px;height:58px;font-size:.95rem;box-shadow:-1px 1px 4px #0007;flex:none}
+.hand .card span:last-child{font-size:1.15rem}
+.spot,.chip{display:inline-flex;align-items:center;justify-content:center;border-radius:50%;font-weight:800;color:#fff;border:4px dashed #fff;background:#b0243a}
+.spot{width:64px;height:64px;opacity:.75}
+.spot.ok{opacity:1;background:#1d5fb0;border-style:solid;border-color:var(--gold)}
+.chip{width:38px;height:38px;font-size:.75rem;border-width:3px}
+.kick{min-height:30px;font-size:.8rem;padding:2px 10px}
+.wait{grid-column:1/-1;text-align:center;padding:30px 0}
+@media(min-width:640px){.seats{grid-template-columns:repeat(var(--n),1fr)}.seat:last-child:nth-child(odd){grid-column:auto}.seat{margin-top:calc(var(--arc)*36px)}.table{border-radius:80px 80px 50% 50%/80px 80px 220px 220px}}
+#bar:empty{display:none}
+@media(min-width:640px){.table{padding:16px 34px 90px}}
 </style>
 </head>
 <body>
@@ -48,9 +80,10 @@ const draw=()=>{if(!S.shoe.length)shuffle();return S.shoe.pop()};
 const val=c=>c.r==='A'?11:['J','Q','K'].includes(c.r)?10:+c.r;
 function total(cs){let t=0,a=0;for(const c of cs){t+=val(c);if(c.r==='A')a++}while(t>21&&a){t-=10;a--}return t}
 const isBJ=cs=>cs.length===2&&total(cs)===21;
+const allReady=ps=>ps.some(p=>p.money>0)&&ps.every(p=>p.money<=0||p.ready);
 const cur=()=>S.players[S.turn].hands[S.hand];
 function deal(){
- if(!S.players.some(p=>p.money>0))return;
+ if(!allReady(S.players))return;
  if(S.shoe.length<80)shuffle();
  for(const p of S.players){p.hands=[];if(p.money>0){p.bet=Math.max(1,Math.min(p.bet,p.money));p.money-=p.bet;p.hands=[{cards:[draw(),draw()],bet:p.bet,done:false,split:false,out:''}]}}
  S.dealer=[draw(),draw()];S.msg='';S.phase='play';S.turn=0;S.hand=0;
@@ -111,13 +144,15 @@ function onPlayerMsg(m){
  if(m.t==='join'){
   if(i<0){
    if(S.players.length>=6)return send('down',{full:id});
-   S.players.push({id,name:String(m.name).trim().slice(0,16)||'لاعب',money:START,bet:50,hands:[]});publish();
+   S.players.push({id,name:String(m.name).trim().slice(0,16)||'لاعب',money:START,bet:50,ready:false,hands:[]});publish();
   }else send('down',{v:view()});
   return;
  }
  if(i<0)return;
  const p=S.players[i];
- if(S.phase==='bet'&&m.t==='bet'){const n=Math.floor(+m.n)||0;p.bet=n>0?Math.min(p.money,p.bet+n):Math.min(10,p.money);publish()}
+ if(S.phase==='bet'&&m.t==='ok'&&p.money>0){p.bet=Math.max(1,Math.min(p.bet,p.money));p.ready=true;publish()}
+ else if(S.phase==='bet'&&m.t==='edit'){p.ready=false;publish()}
+ else if(S.phase==='bet'&&m.t==='bet'&&!p.ready){const n=Math.floor(+m.n)||0;p.bet=n>0?Math.min(p.money,p.bet+n):Math.min(10,p.money);publish()}
  else if(S.phase==='bet'&&m.t==='rebuy'&&p.money<=0){p.money=START;p.bet=50;publish()}
  else if(S.phase==='play'&&i===S.turn&&m.ver===S.ver&&Object.hasOwn(moves,m.t)){moves[m.t]();publish()}
 }
@@ -165,24 +200,29 @@ function render(){
  if(h)o+=`<div class="box row"><span>رمز الطاولة <span class="code">${code}</span></span>${btn('copy','انسخ الرابط')}</div>`;
  if(!V){$('app').innerHTML=o;$('bar').innerHTML='';return}
  const P=V.phase;let bar='';
- if(P!=='bet')o+=`<div class="box ${P==='dealer'?'on':''}"><div class="row"><b>الديلر</b><span class="tag">${V.dt}${P==='play'?' + ؟':''}</span></div><div class="cards">${V.dealer.map(card).join('')}</div><b>${V.msg}</b></div>`;
- if(!V.players.length)o+='<div class="box">ناطرين رفقاتك يدخلوا…</div>';
+ const n=V.players.length;
+ o+=`<div class="table"><div class="rail"><span class="shoe"></span><span class="chips">${'<i></i>'.repeat(5)}</span><span class="shoe r"></span></div>
+ <div class="dealer ${P==='dealer'?'turn':''}">${P==='bet'?'':`<div class="cards">${V.dealer.map(card).join('')}</div>`}<div class="name">${P==='bet'?'':`<span class="tag">${V.dt}${P==='play'?' + ؟':''}</span> `}الديلر</div><b class="msg">${V.msg}</b></div>
+ <div class="seats" style="--n:${n||1}">`;
+ if(!n)o+='<div class="wait">ناطرين رفقاتك يدخلوا…</div>';
  V.players.forEach((p,i)=>{
-  const on=P==='play'&&i===V.turn,mine=p.id===me;
-  o+=`<div class="box ${on?'on':''}"><div class="row"><b>${esc(p.name)}${mine?' (انت)':''}</b><span class="tag">💰 ${p.money}</span></div>`;
-  if(P==='bet')o+=`<div class="row" style="margin-top:8px"><span>الرهان: <b>${Math.min(p.bet,p.money)}</b></span>${h?`<button data-kick="${i}">شيله</button>`:''}</div>`;
-  else p.hands.forEach((x,j)=>{const t=total(x.cards);o+=`<div class="row"><span class="mute">رهان ${x.bet}${on&&j===V.hand?' 👈':''}</span><span class="tag">${x.out||(t>21?t+' 💥':t)}</span></div><div class="cards">${x.cards.map(card).join('')}</div>`});
-  o+='</div>';
+  const on=P==='play'&&i===V.turn,mine=p.id===me,arc=Math.min(i,n-1-i);
+  o+=`<div class="seat ${on?'turn':''} ${mine?'mine':''}" style="--arc:${arc}">`;
+  if(P==='bet')o+=`<div class="spot ${p.ready?'ok':''}">${Math.min(p.bet,p.money)}</div><div class="res">${p.money<=0?'خلصت الفيش':p.ready?'✔ أكّد':'عم يراهن…'}</div>`;
+  else if(!p.hands.length)o+='<div class="res">بالجولة الجاي</div>';
+  else p.hands.forEach((x,j)=>{const t=total(x.cards);o+=`<div class="hand ${on&&j===V.hand?'act':''}"><div class="res">${x.out||(t>21?t+' 💥':t)}</div><div class="cards">${x.cards.map(card).join('')}</div><span class="chip">${x.bet}</span></div>`});
+  o+=`<div class="name">${esc(p.name)}${mine?' (انت)':''}</div><div class="money">💰 ${p.money}</div>${h&&P==='bet'?`<button class="kick" data-kick="${i}">شيله</button>`:''}</div>`;
  });
+ o+='</div></div>';
  if(h)o+=`<div class="box">صافي الديلر: <b dir="ltr">${V.bank}</b></div>`;
  if(h){
-  if(P==='bet')bar=btn('deal','وزّع الورق 🃏',1,!V.players.some(p=>p.money>0));
+  if(P==='bet')bar=btn('deal',allReady(V.players)?'وزّع الورق 🃏':'ناطرين تأكيد الرهانات…',1,!allReady(V.players));
   else if(P==='play')bar=`<div style="width:100%;text-align:center">دور ${esc(V.players[V.turn].name)}</div>`+btn('skip','وقّف عنه (إذا غاب)');
   else if(P==='dealer')bar=needDealer()&&V.dt<17?btn('dhit','اسحب ورقة',1):btn('settle','احسب النتائج',1);
   else bar=btn('next','جولة جديدة',1);
  }else{
   const i=V.players.findIndex(p=>p.id===me),p=V.players[i];
-  if(p&&P==='bet')bar=p.money>0?btn('b10','+10')+btn('b50','+50')+btn('b100','+100')+btn('b0','صفّر'):btn('rebuy','عبّي 1000 فيشة',1);
+  if(p&&P==='bet')bar=p.money<=0?btn('rebuy','عبّي 1000 فيشة',1):p.ready?btn('edit','عدّل الرهان'):btn('b10','+10')+btn('b50','+50')+btn('b100','+100')+btn('b0','صفّر')+`<button data-a="ok" class="main" style="flex-basis:100%">تأكيد الرهان (${Math.min(p.bet,p.money)}) ✔</button>`;
   else if(p&&P==='play'&&i===V.turn){const x=p.hands[V.hand];bar='<div style="width:100%;text-align:center"><b>دورك!</b></div>'+btn('hit','اسحب',1)+btn('stand','وقّف')+btn('double','دبل',0,!(x.cards.length===2&&p.money>=x.bet))+btn('split','قسّم',0,!canSplit(p,x))}
   else bar=`<div class="mute" style="width:100%;text-align:center">${P==='play'?(p&&p.hands.length?'ناطر دورك…':'بتدخل بالجولة الجاي'):'ناطرين الديلر…'}</div>`;
  }
@@ -201,11 +241,11 @@ document.addEventListener('click',e=>{
   else if(a==='skip'&&S.phase==='play')moves.stand();
   else if(a==='dhit'&&S.phase==='dealer')S.dealer.push(draw());
   else if(a==='settle'&&S.phase==='dealer')settle();
-  else if(a==='next'){S.phase='bet';S.msg='';S.dealer=[];S.players.forEach(p=>p.hands=[])}
+  else if(a==='next'){S.phase='bet';S.msg='';S.dealer=[];S.players.forEach(p=>{p.hands=[];p.ready=false})}
   else return;
   publish();
  }else{
-  if(a[0]==='b')send('up',{t:'bet',id:me,n:+a.slice(1)});
+  if(/^b\d/.test(a))send('up',{t:'bet',id:me,n:+a.slice(1)});
   else send('up',{t:a,id:me,ver:V.ver});
  }
 });
