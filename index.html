@@ -30,14 +30,14 @@ input{font:inherit;padding:10px;border-radius:10px;border:0;width:100%;margin:6p
 </head>
 <body>
 <main><h1>♠ بلاك جاك ♥</h1><div id="app"></div><div id="bar"></div></main>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
 <script>
 const $=id=>document.getElementById(id),PRE='bj-shella-x7q-',START=1000;
 const store={get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 const newId=()=>Math.random().toString(36).slice(2,10);
 const me=store.get('bj-me')||newId();store.set('bj-me',me);
-let role=null,code='',myName='',peer,conn,S=null,V=null,net='',lastSeen=0;
-const conns=new Map();
+let role=null,code='',myName='',client,S=null,V=null,net='',lastSeen=0,lastV='';
+const BROKER='wss://broker.emqx.io:8084/mqtt';
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
 /* ===== منطق اللعبة (عند الديلر فقط) ===== */
@@ -98,57 +98,56 @@ function view(){
  const hide=S.phase==='play';
  return{phase:S.phase,players:S.players,dealer:hide?[S.dealer[0],null]:S.dealer,dt:S.dealer.length?total(hide?[S.dealer[0]]:S.dealer):0,turn:S.turn,hand:S.hand,bank:S.bank,msg:S.msg,ver:S.ver};
 }
+const topic=d=>PRE+code+'/'+d;
+const send=(d,m)=>{if(client&&client.connected)client.publish(topic(d),JSON.stringify(m))};
 function publish(){
  S.ver++;store.set('bj-host',{code,S});
- const v=view();for(const c of conns.keys())if(c.open)c.send({v});
- V=v;render();
+ V=view();send('down',{v:V});render();
 }
-function onPlayerMsg(c,m){
- if(!m||typeof m!=='object')return;
+function onPlayerMsg(m){
+ if(!m||typeof m!=='object'||!m.id)return;
+ const id=String(m.id);
+ let i=S.players.findIndex(p=>p.id===id);
  if(m.t==='join'){
-  const id=String(m.id);conns.set(c,id);
-  let p=S.players.find(x=>x.id===id);
-  if(!p){
-   if(S.players.length>=6){c.send({full:1});return}
-   p={id,name:String(m.name).trim().slice(0,16)||'لاعب',money:START,bet:50,hands:[]};S.players.push(p);publish();
-  }else c.send({v:view()});
+  if(i<0){
+   if(S.players.length>=6)return send('down',{full:id});
+   S.players.push({id,name:String(m.name).trim().slice(0,16)||'لاعب',money:START,bet:50,hands:[]});publish();
+  }else send('down',{v:view()});
   return;
  }
- const i=S.players.findIndex(p=>p.id===conns.get(c));if(i<0)return;
+ if(i<0)return;
  const p=S.players[i];
  if(S.phase==='bet'&&m.t==='bet'){const n=Math.floor(+m.n)||0;p.bet=n>0?Math.min(p.money,p.bet+n):Math.min(10,p.money);publish()}
  else if(S.phase==='bet'&&m.t==='rebuy'&&p.money<=0){p.money=START;p.bet=50;publish()}
  else if(S.phase==='play'&&i===S.turn&&m.ver===S.ver&&Object.hasOwn(moves,m.t)){moves[m.t]();publish()}
 }
+function open(listen,onReady,onMsg){
+ if(typeof mqtt==='undefined'){net='ما تحمّلت مكتبة الاتصال. تأكد من الإنترنت وحدّث الصفحة.';return render()}
+ client=mqtt.connect(BROKER,{reconnectPeriod:3000,connectTimeout:10000});
+ client.on('connect',()=>client.subscribe(topic(listen),()=>onReady()));
+ client.on('message',(t,buf)=>{let m;try{m=JSON.parse(buf.toString())}catch(e){return}onMsg(m)});
+ client.on('close',()=>{net='الاتصال بالخادم مقطوع، عم حاول من جديد…';render()});
+}
 function host(saved){
  role='host';S=saved?saved.S:fresh();code=saved?saved.code:String(Math.floor(1000+Math.random()*9000));
- net='عم اتصل…';V=view();render();open();
- function open(){
-  peer=new Peer(PRE+code);
-  peer.on('open',()=>{net='';render()});
-  peer.on('connection',c=>{c.on('data',m=>onPlayerMsg(c,m));c.on('close',()=>conns.delete(c))});
-  peer.on('disconnected',()=>{if(!peer.destroyed)peer.reconnect()});
-  peer.on('error',e=>{if(e.type==='unavailable-id'||e.type==='network'||e.type==='server-error'){net='عم حاول اتصل من جديد…';render();peer.destroy();setTimeout(open,3000)}});
- }
+ net='عم اتصل بالخادم…';V=view();render();
+ open('up',()=>{net='';send('down',{v:view()});render()},onPlayerMsg);
 }
 function join(c,name){
- role='player';code=c;myName=name;net='عم اتصل بالديلر…';store.set('bj-last',{code,name});render();
- connect();
- setInterval(()=>{
-  if(conn&&conn.open)conn.send({t:'join',id:me,name:myName});
-  if(Date.now()-lastSeen>12000)connect();
- },4000);
-}
-function connect(){
- lastSeen=Date.now();
- if(peer)peer.destroy();
- peer=new Peer();
- peer.on('open',()=>{
-  conn=peer.connect(PRE+code,{reliable:true});
-  conn.on('open',()=>conn.send({t:'join',id:me,name:myName}));
-  conn.on('data',m=>{lastSeen=Date.now();if(m.full){net='الطاولة مليانة (6 لاعبين)';V=null}else{net='';V=m.v}render()});
+ role='player';code=c;myName=name;net='عم اتصل بالخادم…';store.set('bj-last',{code,name});render();
+ const hello=()=>send('up',{t:'join',id:me,name:myName});
+ open('down',()=>{net='وصلت للخادم، ناطر الديلر… (الرمز '+code+')';render();hello()},m=>{
+  if(m.full){if(m.full===me){net='الطاولة مليانة (6 لاعبين)';V=null;render()}return}
+  if(!m.v)return;
+  lastSeen=Date.now();
+  if(!m.v.players.some(p=>p.id===me)&&!V)hello();
+  const j=JSON.stringify(m.v);
+  if(j!==lastV||net){lastV=j;V=m.v;net='';render()}
  });
- peer.on('error',e=>{if(e.type==='peer-unavailable'){net='ما لقيت الطاولة. تأكد من الرمز وإنو الديلر فاتح الصفحة.';render()}});
+ setInterval(()=>{
+  hello();
+  if(client&&client.connected&&Date.now()-lastSeen>12000){net='الديلر ما عم يرد. تأكد من الرمز '+code+' وإنو صفحته مفتوحة قدامه.';render()}
+ },4000);
 }
 
 /* ===== الواجهة ===== */
@@ -205,9 +204,9 @@ document.addEventListener('click',e=>{
   else if(a==='next'){S.phase='bet';S.msg='';S.dealer=[];S.players.forEach(p=>p.hands=[])}
   else return;
   publish();
- }else if(conn&&conn.open){
-  if(a[0]==='b')conn.send({t:'bet',n:+a.slice(1)});
-  else conn.send({t:a,ver:V.ver});
+ }else{
+  if(a[0]==='b')send('up',{t:'bet',id:me,n:+a.slice(1)});
+  else send('up',{t:a,id:me,ver:V.ver});
  }
 });
 render();
