@@ -80,7 +80,7 @@ const draw=()=>{if(!S.shoe.length)shuffle();return S.shoe.pop()};
 const val=c=>c.r==='A'?11:['J','Q','K'].includes(c.r)?10:+c.r;
 function total(cs){let t=0,a=0;for(const c of cs){t+=val(c);if(c.r==='A')a++}while(t>21&&a){t-=10;a--}return t}
 const isBJ=cs=>cs.length===2&&total(cs)===21;
-const allReady=ps=>ps.some(p=>p.money>0)&&ps.every(p=>p.money<=0||p.ready);
+const allReady=ps=>ps.some(p=>p.money>0)&&ps.every(p=>p.money>0?p.ready:!p.wants);
 const cur=()=>S.players[S.turn].hands[S.hand];
 function deal(){
  if(!allReady(S.players))return;
@@ -144,6 +144,7 @@ function auto(){
  if(S.phase==='bet'&&allReady(S.players))timer=setTimeout(()=>{deal();publish()},1200);
  else if(S.phase==='dealer')timer=setTimeout(()=>{if(needDealer()&&total(S.dealer)<17)S.dealer.push(draw());else settle();publish()},1200);
 }
+function refill(p){p.money=START;p.bet=50;p.ready=false;p.wants=false}
 function nextRound(){S.phase='bet';S.msg='';S.dealer=[];S.players.forEach(p=>{p.hands=[];p.ready=false})}
 function onPlayerMsg(m){
  if(!m||typeof m!=='object'||!m.id)return;
@@ -162,7 +163,7 @@ function onPlayerMsg(m){
  if(S.phase==='bet'&&m.t==='ok'&&p.money>0){p.bet=Math.max(1,Math.min(p.bet,p.money));p.ready=true;publish()}
  else if(S.phase==='bet'&&m.t==='edit'){p.ready=false;publish()}
  else if(S.phase==='bet'&&m.t==='bet'&&!p.ready){const n=Math.floor(+m.n)||0;p.bet=n>0?Math.min(p.money,p.bet+n):Math.min(10,p.money);publish()}
- else if(S.phase==='bet'&&m.t==='rebuy'&&p.money<=0){p.money=START;p.bet=50;publish()}
+ else if(S.phase==='bet'&&m.t==='rebuy'&&p.money<=0){if(id===me)refill(p);else p.wants=true;publish()}
  else if(S.phase==='play'&&i===S.turn&&m.ver===S.ver&&Object.hasOwn(moves,m.t)){moves[m.t]();publish()}
 }
 function open(listen,onReady,onMsg){
@@ -218,10 +219,10 @@ function render(){
  V.players.forEach((p,i)=>{
   const on=P==='play'&&i===V.turn,mine=p.id===me,arc=Math.min(i,n-1-i);
   o+=`<div class="seat ${on?'turn':''} ${mine?'mine':''}" style="--arc:${arc}">`;
-  if(P==='bet')o+=`<div class="spot ${p.ready?'ok':''}">${Math.min(p.bet,p.money)}</div><div class="res">${p.money<=0?'خلصت الفيش':p.ready?'✔ أكّد':'عم يراهن…'}</div>`;
+  if(P==='bet')o+=`<div class="spot ${p.ready?'ok':''}">${Math.min(p.bet,p.money)}</div><div class="res">${p.money<=0?(p.wants?'طالب تعبئة 🙏':'خلصت الفيش'):p.ready?'✔ أكّد':'عم يراهن…'}</div>`;
   else if(!p.hands.length)o+='<div class="res">بالجولة الجاي</div>';
   else p.hands.forEach((x,j)=>{const t=total(x.cards);o+=`<div class="hand ${on&&j===V.hand?'act':''}"><div class="res">${x.out||(t>21?t+' 💥':t)}</div><div class="cards">${x.cards.map(card).join('')}</div><span class="chip">${x.bet}</span></div>`});
-  o+=`<div class="name">${esc(p.name)}${mine?' (انت)':''}</div><div class="money">💰 ${p.money}</div>${h&&!mine&&P==='bet'?`<button class="kick" data-kick="${i}">شيله</button>`:''}</div>`;
+  o+=`<div class="name">${esc(p.name)}${mine?' (انت)':''}</div><div class="money">💰 ${p.money}</div>${h&&!mine&&P==='bet'?`<button class="kick" data-kick="${i}">شيله</button>`:''}${h&&P==='bet'&&p.wants&&p.money<=0?`<div><button class="main" data-give="${i}">وافق (+${START})</button> <button data-deny="${i}">ارفض</button></div>`:''}</div>`;
  });
  o+='</div></div>';
  if(h&&!V.bot)o+=`<div class="box">صافي الديلر: <b dir="ltr">${V.bank}</b></div>`;
@@ -232,7 +233,7 @@ function render(){
   else bar=btn('next','جولة جديدة',1);
  }else{
   const i=V.players.findIndex(p=>p.id===me),p=V.players[i];
-  if(p&&P==='bet')bar=p.money<=0?btn('rebuy','عبّي 1000 فيشة',1):p.ready?btn('edit','عدّل الرهان'):btn('b10','+10')+btn('b50','+50')+btn('b100','+100')+btn('b0','صفّر')+`<button data-a="ok" class="main" style="flex-basis:100%">تأكيد الرهان (${Math.min(p.bet,p.money)}) ✔</button>`;
+  if(p&&P==='bet')bar=p.money<=0?(p.wants?'<div class="mute" style="width:100%;text-align:center">ناطر موافقة صاحب الطاولة…</div>':btn('rebuy',h?'عبّي 1000 فيشة':'اطلب تعبئة 1000 فيشة',1)):p.ready?btn('edit','عدّل الرهان'):btn('b10','+10')+btn('b50','+50')+btn('b100','+100')+btn('b0','صفّر')+`<button data-a="ok" class="main" style="flex-basis:100%">تأكيد الرهان (${Math.min(p.bet,p.money)}) ✔</button>`;
   else if(p&&P==='play'&&i===V.turn){const x=p.hands[V.hand];bar='<div style="width:100%;text-align:center"><b>دورك!</b></div>'+btn('hit','اسحب',1)+btn('stand','وقّف')+btn('double','دبل',0,!(x.cards.length===2&&p.money>=x.bet))+btn('split','قسّم',0,!canSplit(p,x))}
   else if(p&&V.bot&&P==='result')bar=btn('next','جولة جديدة',1);
   else bar=`<div class="mute" style="width:100%;text-align:center">${P==='play'?(p&&p.hands.length?'ناطر دورك…':'بتدخل بالجولة الجاي'):'ناطرين الديلر…'}</div>`;
@@ -242,6 +243,8 @@ function render(){
 }
 document.addEventListener('click',e=>{
  const b=e.target.closest('button');if(!b||b.disabled)return;
+ const g=b.dataset.give,d=b.dataset.deny;
+ if(role==='host'&&(g||d)){const p=S.players[+(g||d)];if(S.phase==='bet'&&p&&p.wants){if(g)refill(p);else p.wants=false;publish()}return}
  if(b.dataset.kick){S.players.splice(+b.dataset.kick,1);return publish()}
  const a=b.dataset.a;
  if(a==='host')return host();
