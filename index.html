@@ -129,14 +129,22 @@ const canSplit=(p,h)=>h.cards.length===2&&p.money>=h.bet&&val(h.cards[0])===val(
 /* ===== الشبكة ===== */
 function view(){
  const hide=S.phase==='play';
- return{phase:S.phase,players:S.players,dealer:hide?[S.dealer[0],null]:S.dealer,dt:S.dealer.length?total(hide?[S.dealer[0]]:S.dealer):0,turn:S.turn,hand:S.hand,bank:S.bank,msg:S.msg,ver:S.ver};
+ return{bot:!!S.bot,phase:S.phase,players:S.players,dealer:hide?[S.dealer[0],null]:S.dealer,dt:S.dealer.length?total(hide?[S.dealer[0]]:S.dealer):0,turn:S.turn,hand:S.hand,bank:S.bank,msg:S.msg,ver:S.ver};
 }
 const topic=d=>PRE+code+'/'+d;
 const send=(d,m)=>{if(client&&client.connected)client.publish(topic(d),JSON.stringify(m))};
 function publish(){
  S.ver++;store.set('bj-host',{code,S});
- V=view();send('down',{v:V});render();
+ V=view();send('down',{v:V});render();auto();
 }
+let timer;
+function auto(){
+ clearTimeout(timer);
+ if(!S.bot)return;
+ if(S.phase==='bet'&&allReady(S.players))timer=setTimeout(()=>{deal();publish()},1200);
+ else if(S.phase==='dealer')timer=setTimeout(()=>{if(needDealer()&&total(S.dealer)<17)S.dealer.push(draw());else settle();publish()},1200);
+}
+function nextRound(){S.phase='bet';S.msg='';S.dealer=[];S.players.forEach(p=>{p.hands=[];p.ready=false})}
 function onPlayerMsg(m){
  if(!m||typeof m!=='object'||!m.id)return;
  const id=String(m.id);
@@ -150,6 +158,7 @@ function onPlayerMsg(m){
  }
  if(i<0)return;
  const p=S.players[i];
+ if(m.t==='next'){if(S.bot&&S.phase==='result'&&m.ver===S.ver){nextRound();publish()}return}
  if(S.phase==='bet'&&m.t==='ok'&&p.money>0){p.bet=Math.max(1,Math.min(p.bet,p.money));p.ready=true;publish()}
  else if(S.phase==='bet'&&m.t==='edit'){p.ready=false;publish()}
  else if(S.phase==='bet'&&m.t==='bet'&&!p.ready){const n=Math.floor(+m.n)||0;p.bet=n>0?Math.min(p.money,p.bet+n):Math.min(10,p.money);publish()}
@@ -163,10 +172,11 @@ function open(listen,onReady,onMsg){
  client.on('message',(t,buf)=>{let m;try{m=JSON.parse(buf.toString())}catch(e){return}onMsg(m)});
  client.on('close',()=>{net='الاتصال بالخادم مقطوع، عم حاول من جديد…';render()});
 }
-function host(saved){
- role='host';S=saved?saved.S:fresh();code=saved?saved.code:String(Math.floor(1000+Math.random()*9000));
+function host(saved,botName){
+ role='host';S=saved?saved.S:fresh();
+ if(botName){S.bot=true;S.players.push({id:me,name:botName,money:START,bet:50,ready:false,hands:[]})}code=saved?saved.code:String(Math.floor(1000+Math.random()*9000));
  net='عم اتصل بالخادم…';V=view();render();
- open('up',()=>{net='';send('down',{v:view()});render()},onPlayerMsg);
+ open('up',()=>{net='';send('down',{v:view()});render();auto()},onPlayerMsg);
 }
 function join(c,name){
  role='player';code=c;myName=name;net='عم اتصل بالخادم…';store.set('bj-last',{code,name});render();
@@ -190,7 +200,7 @@ const card=c=>c?`<div class="card ${'♥♦'.includes(c.s)?'r':''}"><span>${c.r}
 const btn=(a,t,main,off)=>`<button data-a="${a}" class="${main?'main':''}" ${off?'disabled':''}>${t}</button>`;
 function lobby(){
  const last=store.get('bj-last')||{},linkCode=(location.hash||'').slice(1);
- $('app').innerHTML=`<div class="box"><b>لاعب</b><input id="name" maxlength="16" placeholder="اسمك" value="${esc(last.name||'')}"><input id="code" inputmode="numeric" maxlength="4" placeholder="رمز الطاولة" value="${esc(linkCode||last.code||'')}">${btn('join','ادخل الطاولة',1)}</div><div class="box"><b>الديلر</b><div class="row" style="margin-top:8px">${btn('host','افتح طاولة جديدة')}${store.get('bj-host')?btn('resume','كمّل طاولتي'):''}</div></div>`;
+ $('app').innerHTML=`<div class="box"><b>العب مع ديلر روبوت 🤖</b><input id="bname" maxlength="16" placeholder="اسمك" value="${esc(last.name||'')}">${btn('bot','افتح طاولة والعب',1)}</div><div class="box"><b>ادخل طاولة رفيقك</b><input id="name" maxlength="16" placeholder="اسمك" value="${esc(last.name||'')}"><input id="code" inputmode="numeric" maxlength="4" placeholder="رمز الطاولة" value="${esc(linkCode||last.code||'')}">${btn('join','ادخل الطاولة',1)}</div><div class="box"><b>انت الديلر</b><div class="row" style="margin-top:8px">${btn('host','افتح طاولة كديلر')}${store.get('bj-host')?btn('resume','كمّل طاولتي'):''}</div></div>`;
  $('bar').innerHTML='';
 }
 function render(){
@@ -202,7 +212,7 @@ function render(){
  const P=V.phase;let bar='';
  const n=V.players.length;
  o+=`<div class="table"><div class="rail"><span class="shoe"></span><span class="chips">${'<i></i>'.repeat(5)}</span><span class="shoe r"></span></div>
- <div class="dealer ${P==='dealer'?'turn':''}">${P==='bet'?'':`<div class="cards">${V.dealer.map(card).join('')}</div>`}<div class="name">${P==='bet'?'':`<span class="tag">${V.dt}${P==='play'?' + ؟':''}</span> `}الديلر</div><b class="msg">${V.msg}</b></div>
+ <div class="dealer ${P==='dealer'?'turn':''}">${P==='bet'?'':`<div class="cards">${V.dealer.map(card).join('')}</div>`}<div class="name">${P==='bet'?'':`<span class="tag">${V.dt}${P==='play'?' + ؟':''}</span> `}${V.bot?'الديلر 🤖':'الديلر'}</div><b class="msg">${V.msg}</b></div>
  <div class="seats" style="--n:${n||1}">`;
  if(!n)o+='<div class="wait">ناطرين رفقاتك يدخلوا…</div>';
  V.players.forEach((p,i)=>{
@@ -211,11 +221,11 @@ function render(){
   if(P==='bet')o+=`<div class="spot ${p.ready?'ok':''}">${Math.min(p.bet,p.money)}</div><div class="res">${p.money<=0?'خلصت الفيش':p.ready?'✔ أكّد':'عم يراهن…'}</div>`;
   else if(!p.hands.length)o+='<div class="res">بالجولة الجاي</div>';
   else p.hands.forEach((x,j)=>{const t=total(x.cards);o+=`<div class="hand ${on&&j===V.hand?'act':''}"><div class="res">${x.out||(t>21?t+' 💥':t)}</div><div class="cards">${x.cards.map(card).join('')}</div><span class="chip">${x.bet}</span></div>`});
-  o+=`<div class="name">${esc(p.name)}${mine?' (انت)':''}</div><div class="money">💰 ${p.money}</div>${h&&P==='bet'?`<button class="kick" data-kick="${i}">شيله</button>`:''}</div>`;
+  o+=`<div class="name">${esc(p.name)}${mine?' (انت)':''}</div><div class="money">💰 ${p.money}</div>${h&&!mine&&P==='bet'?`<button class="kick" data-kick="${i}">شيله</button>`:''}</div>`;
  });
  o+='</div></div>';
- if(h)o+=`<div class="box">صافي الديلر: <b dir="ltr">${V.bank}</b></div>`;
- if(h){
+ if(h&&!V.bot)o+=`<div class="box">صافي الديلر: <b dir="ltr">${V.bank}</b></div>`;
+ if(h&&!V.bot){
   if(P==='bet')bar=btn('deal',allReady(V.players)?'وزّع الورق 🃏':'ناطرين تأكيد الرهانات…',1,!allReady(V.players));
   else if(P==='play')bar=`<div style="width:100%;text-align:center">دور ${esc(V.players[V.turn].name)}</div>`+btn('skip','وقّف عنه (إذا غاب)');
   else if(P==='dealer')bar=needDealer()&&V.dt<17?btn('dhit','اسحب ورقة',1):btn('settle','احسب النتائج',1);
@@ -224,7 +234,9 @@ function render(){
   const i=V.players.findIndex(p=>p.id===me),p=V.players[i];
   if(p&&P==='bet')bar=p.money<=0?btn('rebuy','عبّي 1000 فيشة',1):p.ready?btn('edit','عدّل الرهان'):btn('b10','+10')+btn('b50','+50')+btn('b100','+100')+btn('b0','صفّر')+`<button data-a="ok" class="main" style="flex-basis:100%">تأكيد الرهان (${Math.min(p.bet,p.money)}) ✔</button>`;
   else if(p&&P==='play'&&i===V.turn){const x=p.hands[V.hand];bar='<div style="width:100%;text-align:center"><b>دورك!</b></div>'+btn('hit','اسحب',1)+btn('stand','وقّف')+btn('double','دبل',0,!(x.cards.length===2&&p.money>=x.bet))+btn('split','قسّم',0,!canSplit(p,x))}
+  else if(p&&V.bot&&P==='result')bar=btn('next','جولة جديدة',1);
   else bar=`<div class="mute" style="width:100%;text-align:center">${P==='play'?(p&&p.hands.length?'ناطر دورك…':'بتدخل بالجولة الجاي'):'ناطرين الديلر…'}</div>`;
+  if(h&&P==='play'&&i!==V.turn)bar+=btn('skip','وقّف عنه (إذا غاب)');
  }
  $('app').innerHTML=o;$('bar').innerHTML=bar;
 }
@@ -233,21 +245,21 @@ document.addEventListener('click',e=>{
  if(b.dataset.kick){S.players.splice(+b.dataset.kick,1);return publish()}
  const a=b.dataset.a;
  if(a==='host')return host();
+ if(a==='bot'){const n=$('bname').value.trim().slice(0,16);if(n){store.set('bj-last',{name:n});host(null,n)}return}
  if(a==='resume')return host(store.get('bj-host'));
  if(a==='join'){const n=$('name').value.trim(),c=$('code').value.trim();if(n&&/^\d{4}$/.test(c))join(c,n);return}
  if(a==='copy'){navigator.clipboard?.writeText(location.href.split('#')[0]+'#'+code).then(()=>b.textContent='انتسخ ✔').catch(()=>{});return}
+ const msg=/^b\d/.test(a)?{t:'bet',id:me,n:+a.slice(1)}:{t:a,id:me,ver:V.ver};
+ if(role==='host'&&S.bot&&a!=='skip')return onPlayerMsg(msg);
  if(role==='host'){
   if(a==='deal')deal();
   else if(a==='skip'&&S.phase==='play')moves.stand();
   else if(a==='dhit'&&S.phase==='dealer')S.dealer.push(draw());
   else if(a==='settle'&&S.phase==='dealer')settle();
-  else if(a==='next'){S.phase='bet';S.msg='';S.dealer=[];S.players.forEach(p=>{p.hands=[];p.ready=false})}
+  else if(a==='next')nextRound();
   else return;
   publish();
- }else{
-  if(/^b\d/.test(a))send('up',{t:'bet',id:me,n:+a.slice(1)});
-  else send('up',{t:a,id:me,ver:V.ver});
- }
+ }else send('up',msg);
 });
 render();
 </script>
